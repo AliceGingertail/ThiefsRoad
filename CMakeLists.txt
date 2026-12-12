@@ -23,8 +23,8 @@ add_subdirectory(engine)
 add_executable(thiefs-road
     src/main.cpp
     src/game.cpp
+    src/house_lights.cpp
     src/inventory.cpp
-    src/lighting.cpp
     src/menu.cpp
     src/scene.cpp
     src/entities/player.cpp

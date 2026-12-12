@@ -1,10 +1,11 @@
 #pragma once
 
+#include "engine/lighting.h"
 #include "engine/viewport.h"
 #include "entities/player.h"
 #include "entities/residents.h"
+#include "house_lights.h"
 #include "inventory.h"
-#include "lighting.h"
 #include "menu.h"
 #include "scene.h"
 
@@ -35,12 +36,13 @@ private:
     Menu _menu;
     Settings _settings;
     scene::Level _level;
+    scene::HouseLights _house_lights{_level.apertures()};
     scene::Player _player;
     scene::SleepingResident _sleeper;
     scene::WalkingResident _resident{_level.navigation_obstacles()};
     Inventory _bag;
     std::optional<engine::Viewport> _viewport;
-    std::optional<render::Lighting> _lighting;
+    std::optional<engine::Lighting> _lighting;
     Camera2D _camera{{scene::width * .5F, scene::height * .5F}, scene::spawn, 0, 1.15F};
     Phase _phase{Phase::menu};
     std::optional<Item> _target;

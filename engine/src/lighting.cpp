@@ -1,4 +1,5 @@
 #include "engine/lighting.h"
+#include "point_shadows.h"
 
 #include <raymath.h>
 #include <rlgl.h>
@@ -10,6 +11,34 @@
 
 namespace thiefs_road::engine {
 namespace {
+
+#if defined(__EMSCRIPTEN__)
+constexpr char point_shader_source[] = R"glsl(#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec4 fragColor;
+uniform sampler2D shadowMap;
+uniform vec2 pixelSize;
+void main() {
+    float visible = texture2D(shadowMap, gl_FragCoord.xy * pixelSize).r;
+    gl_FragColor = vec4(fragColor.rgb, fragColor.a * visible);
+}
+)glsl";
+#else
+constexpr char point_shader_source[] = R"glsl(#version 330
+in vec4 fragColor;
+out vec4 finalColor;
+uniform sampler2D shadowMap;
+uniform vec2 pixelSize;
+void main() {
+    float visible = texture(shadowMap, gl_FragCoord.xy * pixelSize).r;
+    finalColor = vec4(fragColor.rgb, fragColor.a * visible);
+}
+)glsl";
+#endif
 
 struct Ray {
     Vector2 _origin;
@@ -148,53 +177,88 @@ bool reaches(Vector2 point, const ApertureLight& light, const Aperture& opening,
     return fraction > 0 && fraction < 1;
 }
 
+bool outdoor_lit(Vector2 point, const OutdoorLight& light) {
+    if (!CheckCollisionPointRec(point, light._area) || CheckCollisionPointRec(point, light._cover)) return false;
+    const Vector2 upstream = Vector2Negate(Vector2Normalize(light._direction));
+    return trace(point, upstream, light._shadow_length, Block{light._cover}) >= light._shadow_length;
+}
+
+void draw_outdoor_light(const OutdoorLight& light, Color ambient) {
+    const Color sky = ColorLerp(ambient, light._color, light._strength);
+    const Color shaded = ColorLerp(ambient, light._color, light._shadow_strength);
+    const Vector2 shift = Vector2Scale(Vector2Normalize(light._direction), light._shadow_length);
+    DrawRectangleRec(light._area, sky);
+    const auto roof = corners(Block{light._cover});
+    for (std::size_t edge = 0; edge < roof.size(); ++edge) {
+        const Vector2 a = roof[edge];
+        const Vector2 b = roof[(edge + 1) % roof.size()];
+        const Vector2 shadow_strip[]{a, b, Vector2Add(a, shift), Vector2Add(b, shift)};
+        DrawTriangleStrip(shadow_strip, 4, shaded);
+    }
+    DrawRectangleRec({light._cover.x + shift.x, light._cover.y + shift.y, light._cover.width, light._cover.height}, shaded);
+    DrawRectangleRec(light._cover, ambient);
+}
+
 }  // namespace
 
 Lighting::Lighting(int width, int height, Color ambient)
-    : _mask(LoadRenderTexture(width, height)), _ambient(ambient) {
+    : _mask(LoadRenderTexture(width, height)), _point_shadows(LoadRenderTexture(width, height)),
+      _point_shader(LoadShaderFromMemory(nullptr, point_shader_source)),
+      _shadow_sampler(GetShaderLocation(_point_shader, "shadowMap")), _ambient(ambient) {
+    const Vector2 pixel_size{1.F / width, 1.F / height};
+    SetShaderValue(_point_shader, GetShaderLocation(_point_shader, "pixelSize"), &pixel_size, SHADER_UNIFORM_VEC2);
     _occluders.reserve(48);
     _samples.reserve(512);
 }
 
-Lighting::~Lighting() { if (ready()) UnloadRenderTexture(_mask); }
+Lighting::~Lighting() {
+    UnloadShader(_point_shader);
+    if (IsRenderTextureValid(_point_shadows)) UnloadRenderTexture(_point_shadows);
+    if (ready()) UnloadRenderTexture(_mask);
+}
 
 bool Lighting::ready() const { return IsRenderTextureValid(_mask); }
 
-bool Lighting::lit(Vector2 point, std::span<const Block> blocks,
-                   std::span<const PointLight> lights, std::span<const ApertureLight> projected) {
-    for (const auto& light : lights) {
+bool Lighting::is_lit(Vector2 point, const LightingScene& scene, float receiver_height) {
+    if (scene._outdoors && outdoor_lit(point, *scene._outdoors)) return true;
+    for (const auto& light : scene._point_lights) {
         const Vector2 offset = Vector2Subtract(point, light._origin);
         const float distance = Vector2Length(offset);
         if (!light._enabled || distance >= light._reach * .57F) continue;
-        if (distance < .001F) return true;
-        if (light._half_angle < PI &&
+        if (light._half_angle < PI && distance >= .001F &&
             std::abs(std::remainder(std::atan2(offset.y, offset.x) - light._heading, 2 * PI)) >= light._half_angle) continue;
-        if (nearest(light._origin, Vector2Scale(offset, 1 / distance), distance, blocks) >= distance - .1F) return true;
+        if (light._height > 0) {
+            if (point_light_reaches(point, receiver_height, light, scene._geometry)) return true;
+        } else if (distance < .001F ||
+                   nearest(light._origin, Vector2Scale(offset, 1 / distance), distance, scene._geometry) >= distance - .1F) {
+            return true;
+        }
     }
-    for (const auto& light : projected) {
+    for (const auto& light : scene._aperture_lights) {
         const Vector2 direction = Vector2Normalize(light._direction);
         const bool inside_beam = std::ranges::any_of(light._openings, [&](const Aperture& opening) {
             return reaches(point, light, opening, direction);
         });
-        if (inside_beam && open_to_sky(point, direction, blocks)) return true;
+        if (inside_beam && open_to_sky(point, direction, scene._geometry)) return true;
     }
     return false;
 }
 
-void Lighting::render(Camera2D camera, std::span<const Block> blocks, std::span<const PointLight> lights,
-                      std::span<const ApertureLight> projected, std::span<const Block> extra_shadows) {
+void Lighting::prepare(Camera2D camera, const LightingScene& scene, std::span<const Block> extra_shadows) {
     _occluders.clear();
-    std::ranges::copy_if(blocks, std::back_inserter(_occluders), casts_shadow);
+    std::ranges::copy_if(scene._geometry, std::back_inserter(_occluders), casts_shadow);
     std::ranges::copy_if(extra_shadows, std::back_inserter(_occluders), casts_shadow);
+    const bool height_shadows = IsRenderTextureValid(_point_shadows) && _shadow_sampler >= 0;
     BeginTextureMode(_mask);
     ClearBackground(_ambient);
     BeginMode2D(camera);
-    BeginBlendMode(BLEND_ADDITIVE);
     rlDisableBackfaceCulling();
-    for (const auto& light : lights) {
-        if (light._enabled) radial(light, _occluders, _samples);
+    if (scene._outdoors) draw_outdoor_light(*scene._outdoors, _ambient);
+    BeginBlendMode(BLEND_ADDITIVE);
+    for (const auto& light : scene._point_lights) {
+        if (light._enabled && (!height_shadows || light._height <= 0)) radial(light, _occluders, _samples);
     }
-    for (const auto& light : projected) {
+    for (const auto& light : scene._aperture_lights) {
         const Vector2 direction = Vector2Normalize(light._direction);
         for (const auto& opening : light._openings) project(light, opening, direction, _occluders, _samples);
     }
@@ -202,6 +266,33 @@ void Lighting::render(Camera2D camera, std::span<const Block> blocks, std::span<
     rlEnableBackfaceCulling();
     EndMode2D();
     EndTextureMode();
+
+    if (!height_shadows) return;
+    for (const auto& light : scene._point_lights) {
+        if (!light._enabled || light._height <= 0) continue;
+
+        BeginTextureMode(_point_shadows);
+        ClearBackground(WHITE);
+        BeginMode2D(camera);
+        rlDisableBackfaceCulling();
+        draw_point_shadows(light, scene._geometry, _occluders);
+        EndMode2D();
+        EndTextureMode();
+        rlEnableBackfaceCulling();
+
+        BeginTextureMode(_mask);
+        BeginMode2D(camera);
+        BeginBlendMode(BLEND_ADDITIVE);
+        BeginShaderMode(_point_shader);
+        SetShaderValueTexture(_point_shader, _shadow_sampler, _point_shadows.texture);
+        rlDisableBackfaceCulling();
+        radial(light, {}, _samples);
+        EndShaderMode();
+        EndBlendMode();
+        rlEnableBackfaceCulling();
+        EndMode2D();
+        EndTextureMode();
+    }
 }
 
 void Lighting::apply() const {

@@ -102,7 +102,7 @@ Level::Level() : _windows{{
         _blocks.push_back({edge, fence_layers});
     }
     for (const auto& furniture : furnishings()) _blocks.push_back(furniture.collider());
-    _blocks.push_back({{556, 214, 124, 36}, engine::sight | engine::shadow});
+    _blocks.push_back({{556, 214, 124, 36}, engine::sight | engine::shadow, 0, 60});
     _static_count = _blocks.size();
     update_colliders();
 }

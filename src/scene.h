@@ -12,7 +12,9 @@ namespace thiefs_road::scene {
 inline constexpr int width = 960;
 inline constexpr int height = 600;
 inline constexpr Vector2 spawn{645, 277};
+inline constexpr Rectangle house_footprint{310, 376, 680, 462};
 inline constexpr Rectangle bedroom_bed{357, 693, 116, 117};
+inline constexpr Rectangle computer_chair{882, 449, 26, 22};
 
 using engine::Block;
 

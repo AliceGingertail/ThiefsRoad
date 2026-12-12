@@ -2,6 +2,7 @@ add_library(engine STATIC
     src/geometry.cpp
     src/lighting.cpp
     src/navigation_grid.cpp
+    src/point_shadows.cpp
     src/viewport.cpp
 )
 target_include_directories(engine PUBLIC include)

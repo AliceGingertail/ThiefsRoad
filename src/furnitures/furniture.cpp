@@ -7,30 +7,30 @@ namespace thiefs_road::scene {
 namespace {
 
 const Furniture furniture[]{
-    {Furnishing::sofa, {346, 413, 123, 58}, {83, 83, 109, 255}},
-    {Furnishing::table, {374, 508, 84, 55}, {134, 94, 88, 255}},
-    {Furnishing::desk, {854, 394, 107, 46}, {115, 98, 103, 255}},
-    {Furnishing::chair, {882, 449, 26, 22}, {65, 74, 88, 255}},
-    {Furnishing::cabinet, {896, 554, 63, 37}, {102, 81, 90, 255}},
-    {Furnishing::bed, bedroom_bed, {98, 80, 98, 255}},
-    {Furnishing::cabinet, {481, 702, 36, 32}, {119, 87, 90, 255}},
-    {Furnishing::cabinet, {564, 768, 58, 45}, {103, 79, 89, 255}},
-    {Furnishing::fridge, {921, 649, 41, 63}, {135, 153, 158, 255}},
-    {Furnishing::counter, {817, 651, 104, 35}, {88, 117, 119, 255}},
-    {Furnishing::stove, {870, 777, 52, 33}, {116, 117, 132, 255}},
-    {Furnishing::table, {722, 739, 104, 52}, {112, 88, 92, 255}},
-    {Furnishing::chair, {759, 800, 27, 21}, {65, 86, 95, 255}},
+    {Furnishing::sofa, {346, 413, 123, 58}, {83, 83, 109, 255}, 38},
+    {Furnishing::table, {374, 508, 84, 55}, {134, 94, 88, 255}, 24},
+    {Furnishing::desk, {854, 394, 107, 46}, {115, 98, 103, 255}, 36},
+    {Furnishing::chair, computer_chair, {65, 74, 88, 255}, 25},
+    {Furnishing::cabinet, {896, 554, 63, 37}, {102, 81, 90, 255}, 37},
+    {Furnishing::bed, bedroom_bed, {98, 80, 98, 255}, 28},
+    {Furnishing::cabinet, {481, 702, 36, 32}, {119, 87, 90, 255}, 32},
+    {Furnishing::cabinet, {564, 768, 58, 45}, {103, 79, 89, 255}, 42},
+    {Furnishing::fridge, {921, 649, 41, 63}, {135, 153, 158, 255}, 84},
+    {Furnishing::counter, {817, 651, 104, 35}, {88, 117, 119, 255}, 45},
+    {Furnishing::stove, {870, 777, 52, 33}, {116, 117, 132, 255}, 44},
+    {Furnishing::table, {722, 739, 104, 52}, {112, 88, 92, 255}, 39},
+    {Furnishing::chair, {759, 800, 27, 21}, {65, 86, 95, 255}, 25},
 };
 
 }  // namespace
 
 std::span<const Furniture> furnishings() { return furniture; }
 
-Furniture::Furniture(Furnishing kind, Rectangle area, Color tint)
-    : SolidEntity({area.x, area.y}), _kind(kind), _size{area.width, area.height}, _tint(tint) {}
+Furniture::Furniture(Furnishing kind, Rectangle area, Color tint, float height)
+    : SolidEntity({area.x, area.y}), _kind(kind), _size{area.width, area.height}, _tint(tint), _height(height) {}
 
 engine::Block Furniture::collider() const {
-    return {{_position.x, _position.y, _size.x, _size.y}, engine::sight | engine::shadow};
+    return {{_position.x, _position.y, _size.x, _size.y}, engine::sight | engine::shadow, 0, _height};
 }
 
 void Furniture::draw() const {

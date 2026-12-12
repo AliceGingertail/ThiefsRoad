@@ -3,6 +3,7 @@
 #include "geometry.h"
 
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace thiefs_road::engine {
@@ -15,6 +16,7 @@ struct PointLight {
     float _heading{};
     float _half_angle{std::numbers::pi_v<float>};
     bool _enabled{true};
+    float _height{};
 };
 
 struct Aperture {
@@ -31,6 +33,24 @@ struct ApertureLight {
     std::span<const Aperture> _openings;
 };
 
+struct OutdoorLight {
+    Rectangle _area;
+    Rectangle _cover;
+    Vector2 _direction;
+    Color _color;
+    float _strength;
+    float _shadow_strength;
+    float _shadow_length;
+};
+
+// Geometry and light lists are borrowed; the optional outdoor light is stored by value.
+struct LightingScene {
+    std::span<const Block> _geometry{};
+    std::span<const PointLight> _point_lights{};
+    std::span<const ApertureLight> _aperture_lights{};
+    std::optional<OutdoorLight> _outdoors{};
+};
+
 class Lighting final {
 public:
     Lighting(int width, int height, Color ambient);
@@ -39,14 +59,18 @@ public:
     Lighting& operator=(const Lighting&) = delete;
 
     [[nodiscard]] bool ready() const;
-    [[nodiscard]] static bool lit(Vector2 point, std::span<const Block> blocks,
-                                  std::span<const PointLight> lights, std::span<const ApertureLight> projected);
-    void render(Camera2D camera, std::span<const Block> blocks, std::span<const PointLight> lights,
-                std::span<const ApertureLight> projected, std::span<const Block> extra_shadows = {});
+    [[nodiscard]] static bool is_lit(Vector2 point, const LightingScene& scene, float receiver_height = 0);
+
+    // Prepare before opening the scene's render target. Extra casters are used for visuals.
+    void prepare(Camera2D camera, const LightingScene& scene, std::span<const Block> extra_shadows = {});
+    // Apply after drawing the world and leaving BeginMode2D, before drawing the HUD.
     void apply() const;
 
 private:
     RenderTexture2D _mask;
+    RenderTexture2D _point_shadows;
+    Shader _point_shader;
+    int _shadow_sampler;
     Color _ambient;
     std::vector<Block> _occluders;
     std::vector<float> _samples;

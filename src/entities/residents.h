@@ -22,19 +22,26 @@ private:
 
 class WalkingResident final : public engine::Entity {
 public:
-    enum class Attention { routine, scanning, chasing };
+    enum class Attention { routine, scanning, chasing, searching };
+
+    struct PlayerTarget {
+        Vector2 _position;
+        bool _lit{true};
+        bool _rolling{};
+    };
 
     explicit WalkingResident(std::span<const engine::Block> navigation_obstacles);
 
     void reset();
     [[nodiscard]] bool update(float seconds, std::span<const engine::Block> blocks,
-                              std::optional<Vector2> player = std::nullopt);
+                              std::optional<PlayerTarget> player = std::nullopt, bool computer_powered = true);
     [[nodiscard]] Attention attention() const { return _attention; }
     void draw() const override;
     void draw_alert(Camera2D camera) const;
 
 private:
     void update_routine(float seconds, std::span<const engine::Block> blocks);
+    void update_seat(float seconds, bool computer_powered);
     void pursue(float seconds, std::span<const engine::Block> blocks);
     void start_scan(float side);
     void scan(float seconds);
@@ -50,13 +57,15 @@ private:
     std::size_t _destination{1};
     Attention _attention{Attention::routine};
     float _wait{};
+    bool _at_computer{};
+    float _seat_progress{};
     float _heading{};
     float _stride{};
     float _scan_heading{};
     float _scan_side{};
     float _scan_remaining{};
     float _scan_cooldown{};
-    float _memory{};
+    float _stalled{};
     float _replan{};
 };
 

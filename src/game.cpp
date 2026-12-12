@@ -45,7 +45,7 @@ Game::Game() {
 #ifndef __EMSCRIPTEN__
     SetTargetFPS(60);
 #endif
-    _lighting.emplace();
+    _lighting.emplace(scene::width, scene::height, Color{32, 35, 44, 255});
     follow(1);
 }
 
@@ -63,6 +63,7 @@ void Game::frame() {
 #endif
     const Vector2 mouse = _viewport->to_canvas(GetMousePosition());
     update(std::clamp(GetFrameTime(), 0.F, .04F), mouse);
+    _house_lights.set_loot_power(_bag.powered(Item::lamp), _bag.powered(Item::computer));
     draw(mouse);
 }
 
@@ -159,10 +160,11 @@ void Game::update_heist(float seconds) {
     _sleeper.update(seconds);
     const Vector2 position = _player.position();
     follow(1 - std::exp(-8 * seconds));
-    _visible = !_player.rolling() &&
-        render::Lighting::lit(position, updated_blocks, _level.apertures(), _bag.powered(Item::lamp), _bag.powered(Item::computer));
-    const std::optional<Vector2> target = _visible ? std::optional{position} : std::nullopt;
-    if (_resident.update(seconds, updated_blocks, target)) {
+    const bool lit = engine::Lighting::is_lit(position, _house_lights.view(updated_blocks));
+    const scene::WalkingResident::PlayerTarget target{position, lit, _player.rolling()};
+    const bool caught = _resident.update(seconds, updated_blocks, target, _bag.powered(Item::computer));
+    _visible = !target._rolling && (lit || _resident.attention() == scene::WalkingResident::Attention::chasing);
+    if (caught) {
         _phase = Phase::caught;
         _elapsed = 0;
         _target.reset();
@@ -209,11 +211,10 @@ void Game::draw(Vector2 mouse) {
     const bool use_lighting = _settings._lighting && _lighting && _lighting->ready();
     if (!front && use_lighting) {
         const auto shadow = [](Vector2 position) -> engine::Block {
-            return {{position.x - 6, position.y - 6, 12, 12}, engine::shadow};
+            return {{position.x - 6, position.y - 6, 12, 12}, engine::shadow, 0, 74};
         };
         const std::array shadows{shadow(_player.position()), shadow(_resident.position())};
-        _lighting->composite(_camera, _level.blocks(), _level.apertures(), shadows,
-                             _bag.powered(Item::lamp), _bag.powered(Item::computer));
+        _lighting->prepare(_camera, _house_lights.view(_level.blocks()), shadows);
     }
     _viewport->begin();
     ClearBackground(ink);

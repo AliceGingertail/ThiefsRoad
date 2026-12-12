@@ -3,6 +3,7 @@
 #include <raylib.h>
 
 #include <array>
+#include <limits>
 #include <span>
 
 namespace thiefs_road::engine {
@@ -17,6 +18,7 @@ struct Block {
     Rectangle _area;
     unsigned _layers{sight | interaction | shadow};
     float _angle{};
+    float _height{std::numeric_limits<float>::infinity()};
 };
 
 [[nodiscard]] Vector2 move(Vector2 point, Vector2 step, float radius, std::span<const Block> blocks);

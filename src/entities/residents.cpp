@@ -14,12 +14,17 @@ struct Stop {
     Vector2 _position;
     float _pause;
     float _heading;
+    bool _computer{};
 };
 
+constexpr Vector2 seat{computer_chair.x + computer_chair.width * .5F, computer_chair.y + 7};
+constexpr Stop computer_stop{{computer_chair.x - 16, computer_chair.y + 19}, 3.2F, -PI * .5F - .10F, true};
+constexpr float sit_duration = .56F;
+constexpr float rise_duration = .42F;
 constexpr std::array stops{
     Stop{{498, 684}, 1.8F, 2.25F},   // Bedroom, beside the bed.
     Stop{{802, 716}, 2.1F, -.80F},   // Kitchen, facing the counter.
-    Stop{{866, 468}, 3.2F, -1.30F},  // Computer, next to the chair.
+    computer_stop,
 };
 constexpr float sleep_period = 2.6F;
 constexpr float walking_speed = 107.F;
@@ -29,6 +34,11 @@ constexpr float central_half_angle = 45 * DEG2RAD;
 constexpr float peripheral_angle = 30 * DEG2RAD;
 constexpr float scan_duration = 1.15F;
 constexpr float capture_radius = 19.F;
+
+float ease(float progress) {
+    const float t = std::clamp(progress, 0.F, 1.F);
+    return t * t * (3 - 2 * t);
+}
 
 bool clear_run(Vector2 from, Vector2 to, std::span<const engine::Block> blocks) {
     const Vector2 direction = Vector2Normalize(Vector2Subtract(to, from));
@@ -93,57 +103,64 @@ void WalkingResident::reset() {
     _destination = 1;
     _attention = Attention::routine;
     _wait = stops.front()._pause;
+    _at_computer = false;
+    _seat_progress = 0;
     _heading = stops.front()._heading;
     _stride = 0;
     _scan_cooldown = 0;
 }
 
-bool WalkingResident::update(float seconds, std::span<const engine::Block> blocks, std::optional<Vector2> player) {
+bool WalkingResident::update(float seconds, std::span<const engine::Block> blocks,
+                             std::optional<PlayerTarget> player, bool computer_powered) {
     _scan_cooldown = std::max(0.F, _scan_cooldown - seconds);
     if (_attention == Attention::scanning) scan(seconds);
 
-    const Vector2 offset = player ? Vector2Subtract(*player, _position) : Vector2{};
+    const Vector2 offset = player ? Vector2Subtract(player->_position, _position) : Vector2{};
     const float distance = Vector2LengthSqr(offset);
     const float angle = distance > .001F ? std::remainder(std::atan2(offset.y, offset.x) - _heading, 2 * PI) : 0.F;
     const float offset_angle = std::abs(angle);
     const bool inside_sector = offset_angle <= central_half_angle + peripheral_angle;
     const bool in_reach = distance <= capture_radius * capture_radius;
-    const bool clear_view = player && (inside_sector || (_attention == Attention::chasing && in_reach)) &&
-        engine::clear(_position, *player, blocks);
-    const bool central = clear_view && offset_angle <= central_half_angle;
-    const bool peripheral = clear_view && inside_sector;
+    // Lean over the front edge so the occupied chair doesn't block the resident's own view.
+    const Vector2 eyes{_position.x, _position.y - 9 * ease(_seat_progress * 2)};
+    const bool tracking = _attention == Attention::chasing;
+    const bool rolling = player && player->_rolling;
+    const bool clear_view = player && !rolling && (tracking || (player->_lit && inside_sector)) &&
+        engine::clear(eyes, player->_position, blocks);
 
-    if (central && _attention != Attention::chasing) {
-        _attention = Attention::chasing;
-        _path.clear();
-        _replan = 0;
-        _wait = 0;
-    }
-    if (_attention == Attention::chasing) {
-        if (clear_view && in_reach) return true;
-        if (peripheral) {
-            _last_seen = *player;
-            _memory = 2.4F;
-        } else {
-            _memory -= seconds;
-            if (_memory <= 0 || Vector2DistanceSqr(_last_seen, _position) < 16) {
-                start_scan(1);
-                return false;
-            }
+    if (clear_view && (tracking || offset_angle <= central_half_angle)) {
+        if (!tracking) {
+            _attention = Attention::chasing;
+            _path.clear();
+            _replan = 0;
+            _wait = 0;
         }
-        pursue(seconds, blocks);
-        return false;
-    }
-
-    if (_attention == Attention::routine && peripheral && _scan_cooldown <= 0) {
+        _last_seen = player->_position;
+        if (!_at_computer && in_reach) return true;
+    } else if (tracking && !rolling) {
+        _attention = Attention::searching;
+        _stalled = 0;
+    } else if (_attention == Attention::routine && clear_view && _scan_cooldown <= 0) {
         start_scan(angle > 0 ? 1.F : -1.F);
     }
-    if (_attention == Attention::routine) update_routine(seconds, blocks);
+    if (_at_computer) {
+        update_seat(seconds, computer_powered);
+    } else if (_attention == Attention::chasing || _attention == Attention::searching) {
+        const Vector2 previous = _position;
+        pursue(seconds, blocks);
+        if (_attention == Attention::searching) {
+            // A closed door can make the last sighting temporarily unreachable.
+            _stalled = Vector2DistanceSqr(previous, _position) < .0001F ? _stalled + seconds : 0.F;
+            if (Vector2DistanceSqr(_last_seen, _position) < 16 || _stalled >= 1.F) start_scan(1);
+        }
+    } else if (_attention == Attention::routine) {
+        update_routine(seconds, blocks);
+    }
     return false;
 }
 
 void WalkingResident::start_scan(float side) {
-    if (_attention == Attention::chasing) _path.clear();
+    if (_attention == Attention::searching) _path.clear();
     _attention = Attention::scanning;
     _scan_heading = _heading;
     _scan_side = side;
@@ -196,9 +213,28 @@ void WalkingResident::update_routine(float seconds, std::span<const engine::Bloc
         _path.clear();
         _destination = (_destination + 1) % stops.size();
         _wait = stop._pause;
-        _heading = stop._heading;
+        _at_computer = stop._computer;
+        if (!_at_computer) _heading = stop._heading;
         _stride = 0;
     }
+}
+
+void WalkingResident::update_seat(float seconds, bool computer_powered) {
+    const bool interrupted = _attention != Attention::routine || !computer_powered;
+    _wait = interrupted ? 0.F : std::max(0.F, _wait - seconds);
+    if (_wait > rise_duration) {
+        _seat_progress = std::min(1.F, _seat_progress + seconds / sit_duration);
+        const float turn = std::remainder(computer_stop._heading - _heading, 2 * PI);
+        _heading += turn * std::min(1.F, seconds * 12);
+    } else {
+        const float duration = interrupted ? .25F : rise_duration;
+        _seat_progress = std::max(0.F, _seat_progress - seconds / duration);
+        if (_seat_progress == 0) _at_computer = false;
+    }
+
+    // Return to the walkable side of the chair before resuming pathfinding.
+    _position.x = Lerp(computer_stop._position.x, seat.x, ease(_seat_progress));
+    _position.y = Lerp(computer_stop._position.y, seat.y, ease(_seat_progress * 2));
 }
 
 void WalkingResident::set_path(Vector2 goal) {
@@ -244,23 +280,30 @@ void WalkingResident::draw() const {
     constexpr Color undershirt{221, 214, 194, 255};
     constexpr Color trousers{65, 75, 93, 255};
 
-    DrawEllipse(int(_position.x + 2), int(_position.y + 3), 15, 11, {26, 28, 42, 150});
+    const float seated = ease((_seat_progress - .25F) / .75F);
+    const float reach = ease((_seat_progress - .5F) * 2);
+    const float elapsed = computer_stop._pause - _wait;
+    const float lean = seated * (3 + .8F * std::sin(elapsed * 4));
+    DrawEllipse(int(_position.x + 2), int(_position.y + 3), 15, 11 - 3 * seated, {26, 28, 42, 150});
     const auto at = [&](Vector2 offset) { return Vector2Add(_position, Vector2Rotate(offset, _heading)); };
+    const auto upper = [&](float forward, float side) { return at({forward + lean, side}); };
     const float step = std::sin(_stride) * 5;
-    for (int side : {-1, 1}) {
-        const Vector2 heel = at({-10 + step * side, side * 5.F});
-        DrawLineEx(at({-5, side * 5.F}), heel, 7, trousers);
+    for (float side : {-1.F, 1.F}) {
+        const Vector2 heel = at({Lerp(-10 + step * side, 14, seated), side * (5 + 2 * seated)});
+        DrawLineEx(at({-5, side * 5}), heel, 7, trousers);
         DrawCircleV(heel, 4.3F, outline);
-        DrawLineEx(at({2, side * 8.F}), at({-2 - step * side, side * 10.F}), 5, skin);
+        const float tap = side * std::sin(elapsed * 23);
+        const Vector2 hand = at({Lerp(-1 - step * side, 28 + 1.5F * tap, reach), side * (9 - 2 * reach)});
+        DrawCircleV(hand, 2.5F, skin);
     }
-    DrawLineEx(at({-4, -5}), at({-4, 5}), 10, outline);
-    DrawLineEx(at({-3, -5}), at({-3, 5}), 8, undershirt);
-    DrawLineEx(at({1, -6}), at({2, -3}), 2, undershirt);
-    DrawLineEx(at({1, 6}), at({2, 3}), 2, undershirt);
-    DrawCircleV(at({5.5F, 0}), 7, outline);
-    DrawCircleV(at({6.5F, 0}), 6, skin);
-    DrawCircleV(at({3.5F, 0}), 4.7F, {67, 47, 40, 255});
-    DrawLineEx(at({10, -2}), at({10, 2}), 1.2F, {161, 100, 78, 255});
+    DrawLineEx(upper(-4, -5), upper(-4, 5), 10, outline);
+    DrawLineEx(upper(-3, -5), upper(-3, 5), 8, undershirt);
+    DrawLineEx(upper(1, -6), upper(2, -3), 2, undershirt);
+    DrawLineEx(upper(1, 6), upper(2, 3), 2, undershirt);
+    DrawCircleV(upper(5.5F, 0), 7, outline);
+    DrawCircleV(upper(6.5F, 0), 6, skin);
+    DrawCircleV(upper(3.5F, 0), 4.7F, {67, 47, 40, 255});
+    DrawLineEx(upper(10, -2), upper(10, 2), 1.2F, {161, 100, 78, 255});
 }
 
 }  // namespace thiefs_road::scene
