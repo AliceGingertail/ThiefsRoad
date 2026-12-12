@@ -17,7 +17,7 @@ NavigationGrid::NavigationGrid(Rectangle bounds, float cell_size, float clearanc
     for (int cell = 0; cell < _columns * _rows; ++cell) {
         const Vector2 point = center(cell);
         _walkable[cell] = std::ranges::none_of(obstacles, [&](const Block& obstacle) {
-            return overlaps(point, clearance, obstacle);
+            return obstacle._solid && overlaps(point, clearance, obstacle);
         });
     }
 }

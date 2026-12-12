@@ -19,6 +19,7 @@ struct Block {
     unsigned _layers{sight | interaction | shadow};
     float _angle{};
     float _height{std::numeric_limits<float>::infinity()};
+    bool _solid{true};
 };
 
 [[nodiscard]] Vector2 move(Vector2 point, Vector2 step, float radius, std::span<const Block> blocks);

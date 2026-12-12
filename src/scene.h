@@ -27,7 +27,8 @@ public:
     void draw_objects(float gullwing) const;
     [[nodiscard]] std::span<const Block> blocks() const { return _blocks; }
     [[nodiscard]] std::span<const engine::Aperture> apertures() const { return _apertures; }
-    [[nodiscard]] std::vector<Block> navigation_obstacles() const;
+    // Automatic doors open before a character reaches the threshold.
+    [[nodiscard]] std::span<const Block> navigation_obstacles() const { return blocks().first(_static_count); }
 
 private:
     static constexpr std::size_t window_count = 7;
@@ -37,7 +38,6 @@ private:
         float _open_angle;
         float _angle{};
     };
-    [[nodiscard]] static Block door_block(const Door& door, float angle);
     void update_colliders();
     void add_wall(Rectangle wall);
 

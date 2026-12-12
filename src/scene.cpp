@@ -152,22 +152,13 @@ void Level::update_doors(std::span<const Vector2> occupants, float seconds) {
 void Level::update_colliders() {
     _blocks.resize(_static_count);
     for (const auto& door : _doors) {
-        _blocks.push_back(door_block(door, door._angle));
+        const Vector2 origin = Vector2Add(door._hinge, Vector2Rotate({0, -5}, door._angle));
+        _blocks.push_back({
+            ._area = {origin.x, origin.y, door._width, 10},
+            ._angle = door._angle,
+            ._solid = door._angle == 0,
+        });
     }
-}
-
-Block Level::door_block(const Door& door, float angle) {
-    const Vector2 origin = Vector2Add(door._hinge, Vector2Rotate({0, -5}, angle));
-    return {{origin.x, origin.y, door._width, 10}, engine::sight | engine::interaction | engine::shadow, angle};
-}
-
-std::vector<Block> Level::navigation_obstacles() const {
-    auto obstacles = _blocks;
-    // Doors open on approach. Reserve room for their leaves in the open position.
-    for (std::size_t i = 0; i < _doors.size(); ++i) {
-        obstacles[_static_count + i] = door_block(_doors[i], _doors[i]._open_angle);
-    }
-    return obstacles;
 }
 
 void Level::draw_floor() const {

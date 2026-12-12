@@ -61,7 +61,9 @@ bool clear(Vector2 from, Vector2 to, std::span<const Block> blocks, unsigned lay
 
 Vector2 move(Vector2 point, Vector2 step, float radius, std::span<const Block> blocks) {
     const auto open = [&](Vector2 candidate) {
-        return std::ranges::none_of(blocks, [&](const Block& block) { return overlaps(candidate, radius, block); });
+        return std::ranges::none_of(blocks, [&](const Block& block) {
+            return block._solid && overlaps(candidate, radius, block);
+        });
     };
     if (const Vector2 horizontal{point.x + step.x, point.y}; open(horizontal)) {
         point.x = horizontal.x;
