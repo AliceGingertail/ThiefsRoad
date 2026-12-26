@@ -8,6 +8,13 @@
 namespace thiefs_road {
 namespace {
 
+// Мир и интерфейс рисуем в двойном разрешении. Координаты карты,
+// размеры кнопок и видимая область остаются в логических единицах.
+constexpr int render_scale = 2;
+constexpr int render_width = scene::width * render_scale;
+constexpr int render_height = scene::height * render_scale;
+constexpr Camera2D interface_camera{{}, {}, 0, render_scale};
+
 constexpr Color ink{10, 15, 25, 255};
 constexpr Color paper{232, 240, 240, 255};
 constexpr Color muted{151, 174, 193, 255};
@@ -36,10 +43,12 @@ void result_button(Rectangle bounds, const char* text, bool focused, Vector2 mou
 Game::Game() {
 #ifndef __EMSCRIPTEN__
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-#endif
     InitWindow(scene::width, scene::height, "Thief's Road");
+#else
+    InitWindow(render_width, render_height, "Thief's Road");
+#endif
     if (!IsWindowReady()) return;
-    _viewport.emplace(scene::width, scene::height);
+    _viewport.emplace(render_width, render_height);
     if (!ready()) return;
     SetExitKey(KEY_NULL);
 #ifndef __EMSCRIPTEN__
@@ -61,9 +70,8 @@ void Game::frame() {
 #ifndef __EMSCRIPTEN__
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
 #endif
-    const Vector2 mouse = _viewport->to_canvas(GetMousePosition());
+    const Vector2 mouse = Vector2Scale(_viewport->to_canvas(GetMousePosition()), 1.F / render_scale);
     update(std::clamp(GetFrameTime(), 0.F, .04F), mouse);
-    _house_lights.set_loot_power(_bag.powered(Item::lamp), _bag.powered(Item::computer));
     draw(mouse);
 }
 
@@ -72,16 +80,17 @@ void Game::reset() {
     _player.reset();
     _sleeper.reset();
     _resident.reset();
+    _wife.reset();
     _bag.reset();
+    _house_lights.set_loot_power(_bag.powered(Item::lamp), _bag.powered(Item::computer));
     _target.reset();
     _phase = Phase::heist;
-    _at_car = true;
+    _door_hovered = false;
     _visible = false;
     _caught = false;
-    _doors_open = false;
     _drop_blocked = false;
-    _gullwing = 0;
     _elapsed = 0;
+    _step_distance = 0;
     follow(1);
 }
 
@@ -102,15 +111,17 @@ void Game::update(float seconds, Vector2 mouse) {
             if (escape) {
                 _menu.reset_focus();
                 _phase = Phase::pause;
-            } else if (IsKeyPressed(KEY_I) && !_player.rolling()) {
+            } else if (IsKeyPressed(KEY_E) && !_player.rolling()) {
+                _target.reset();
+                _door_hovered = false;
                 _drop_blocked = false;
                 _phase = Phase::inventory;
             } else {
-                update_heist(seconds);
+                update_heist(seconds, mouse);
             }
             break;
         case Phase::inventory:
-            if (escape || IsKeyPressed(KEY_I)) {
+            if (escape || IsKeyPressed(KEY_E)) {
                 _phase = Phase::heist;
             } else if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN)) {
                 _bag.select(IsKeyPressed(KEY_DOWN) ? 1 : -1);
@@ -119,11 +130,18 @@ void Game::update(float seconds, Vector2 mouse) {
                 _drop_blocked = !_bag.drop(_player.position(), _player.facing(), _level.blocks());
             }
             break;
-        case Phase::extracting:
-            _elapsed += seconds;
-            if (!_doors_open && _elapsed >= .68F) _doors_open = true;
-            if (_doors_open && _gullwing <= 0) finish(true);
+        case Phase::extracting: {
+            const auto& car = _level.car();
+            if (const auto seat = car.boarding_target()) _player.board(*seat, seconds);
+            _level.update_car(seconds, _player.position());
+            // Камера немного провожает машину, затем остаётся у дома.
+            const float distance = car.position().x - scene::parking_spot.x;
+            const float focus = scene::parking_spot.x + std::min(distance * .22F, 80.F);
+            _camera.target.x = Lerp(_camera.target.x, focus, 1 - std::exp(-6 * seconds));
+            const float right = GetScreenToWorld2D({scene::width, 0}, _camera).x;
+            if (car.extraction_complete(right)) finish(true);
             break;
+        }
         case Phase::caught:
             _elapsed += seconds;
             if (_elapsed >= .60F) finish(false);
@@ -143,47 +161,87 @@ void Game::update(float seconds, Vector2 mouse) {
             break;
         }
     }
-
-    if (_phase == Phase::heist || _phase == Phase::extracting) {
-        const float target = _phase == Phase::extracting ? (_doors_open ? 0.F : 1.F) : (_doors_open ? 1.F : 0.F);
-        _gullwing += std::clamp(target - _gullwing, -seconds / .62F, seconds / .62F);
-    }
 }
 
-void Game::update_heist(float seconds) {
+void Game::update_heist(float seconds, Vector2 mouse) {
     const Vector2 input{float(IsKeyDown(KEY_D)) - float(IsKeyDown(KEY_A)),
                         float(IsKeyDown(KEY_S)) - float(IsKeyDown(KEY_W))};
-    const std::array occupants{_player.position(), _resident.position()};
-    _level.update_doors(occupants, seconds);
+    using Attention = scene::WalkingResident::Attention;
+    const std::array occupants{_player.position(), _resident.position(), _wife.position()};
+    const bool sleeping = _wife.attention() == Attention::sleeping;
+    const auto opened = _level.update_doors(std::span{occupants}.first(sleeping ? 2 : 3), seconds);
     const auto updated_blocks = _level.blocks();
-    _player.update(input, IsKeyPressed(KEY_SPACE), seconds, _bag.weight(), updated_blocks);
-    _sleeper.update(seconds);
+    const bool was_rolling = _player.rolling();
+    const bool on_canvas = CheckCollisionPointRec(mouse, {0, 0, scene::width, scene::height});
+    const bool roll = IsKeyPressed(KEY_SPACE);
+    // Для переката с места нужен угол уже в момент нажатия пробела.
+    if (roll && on_canvas) _player.look_at(GetScreenToWorld2D(mouse, _camera));
+    _player.update(input, roll, seconds, _bag.weight(), updated_blocks);
     const Vector2 position = _player.position();
     follow(1 - std::exp(-8 * seconds));
+    // Взгляд и выбор предмета должны совпадать с кадром после сдвига камеры.
+    const Vector2 cursor = GetScreenToWorld2D(mouse, _camera);
+    if (on_canvas) _player.look_at(cursor);
+
+    // Звук привязан к фактическому пути. Упор в стену не создаёт шагов,
+    // а один перекат даёт один шум независимо от частоты кадров.
+    using Noise = scene::WalkingResident::Noise;
+    const auto noise = [&](Noise kind, Vector2 source) {
+        _resident.hear(kind, source, updated_blocks);
+        _wife.hear(kind, source, updated_blocks);
+    };
+    if (_player.rolling() && !was_rolling) {
+        noise(Noise::roll, occupants.front());
+        _step_distance = 0;
+    } else if (!was_rolling) {
+        _step_distance += Vector2Distance(occupants.front(), position);
+        if (_step_distance >= 48) {
+            _step_distance -= 48;
+            noise(Noise::step, position);
+        }
+    }
+    // Смотрим на положение до шага, которым дверь была активирована.
+    // Жильцы реагируют только на двери, открытые игроком.
+    const auto opened_by_player = [&](Vector2 center) {
+        return Vector2DistanceSqr(occupants.front(), center) < engine::Door::trigger_radius * engine::Door::trigger_radius;
+    };
+    if (opened._entrance && opened_by_player(*opened._entrance)) {
+        noise(Noise::entrance, *opened._entrance);
+    }
+    if (opened._bedroom && opened_by_player(*opened._bedroom)) {
+        noise(Noise::door, *opened._bedroom);
+    }
+    for (const auto& item : _bag.items()) {
+        if (!item._on_display) _resident.notice_missing(item._origin, updated_blocks);
+    }
     const bool lit = engine::Lighting::is_lit(position, _house_lights.view(updated_blocks));
     const scene::WalkingResident::PlayerTarget target{position, lit, _player.rolling()};
-    const bool caught = _resident.update(seconds, updated_blocks, target, _bag.powered(Item::computer));
-    _visible = !target._rolling && (lit || _resident.attention() == scene::WalkingResident::Attention::chasing);
+    const bool caught = _resident.update(seconds, updated_blocks, target, _bag.powered(Item::computer), &_wife) ||
+                        _wife.update(seconds, updated_blocks, target);
+    const bool warning = _resident.attention() == Attention::warning;
+    _sleeper.update(seconds, warning, _wife.attention() == Attention::sleeping);
+    _visible = !target._rolling && (lit || _resident.attention() == Attention::chasing ||
+                                   _wife.attention() == Attention::chasing);
     if (caught) {
         _phase = Phase::caught;
         _elapsed = 0;
         _target.reset();
         return;
     }
-    _at_car = !_player.rolling() && Vector2Distance(position, scene::spawn) <= 51;
-    _target = !_player.rolling() && !_at_car ? _bag.nearby(position, updated_blocks) : std::nullopt;
-    if (!IsKeyPressed(KEY_E)) return;
+    const bool can_interact = on_canvas && !_player.rolling();
+    _level.update_car(seconds, position);
+    _target = can_interact ? _bag.pickup_at(cursor, position, updated_blocks) : std::nullopt;
+    _door_hovered = can_interact && !_target && _level.car().door_at(cursor);
+    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
     if (_target) {
+        const Vector2 source = _bag.get(*_target)._position;
         _bag.take(*_target);
+        noise(Noise::pickup, source);
+        _house_lights.set_loot_power(_bag.powered(Item::lamp), _bag.powered(Item::computer));
         _target.reset();
-    } else if (_at_car) {
-        if (_bag.weight() == 0) {
-            _doors_open = !_doors_open;
-        } else {
-            _phase = Phase::extracting;
-            _doors_open = _gullwing >= .99F;
-            _elapsed = 0;
-        }
+    } else if (can_interact && _level.car().try_board(cursor)) {
+        _phase = Phase::extracting;
+        _door_hovered = false;
     }
 }
 
@@ -213,31 +271,58 @@ void Game::draw(Vector2 mouse) {
         const auto shadow = [](Vector2 position) -> engine::Block {
             return {{position.x - 6, position.y - 6, 12, 12}, engine::shadow, 0, 74};
         };
-        const std::array shadows{shadow(_player.position()), shadow(_resident.position())};
-        _lighting->prepare(_camera, _house_lights.view(_level.blocks()), shadows);
+        const std::array shadows{shadow(_player.position()), shadow(_resident.position()), shadow(_wife.position())};
+        const bool sleeping = _wife.attention() == scene::WalkingResident::Attention::sleeping;
+        const auto active = std::span{shadows}.first(sleeping ? 2 : 3);
+        _lighting->prepare(_camera, _house_lights.view(_level.blocks()), active.subspan(_level.car().inside() ? 1 : 0));
     }
     _viewport->begin();
     ClearBackground(ink);
     if (front) {
+        BeginMode2D(interface_camera);
         _menu.draw(_settings, _phase == Phase::pause, _lighting && _lighting->ready(), mouse);
+        EndMode2D();
     } else {
-        BeginMode2D(_camera);
+        Camera2D world = _camera;
+        world.offset = Vector2Scale(world.offset, render_scale);
+        world.zoom *= render_scale;
+        BeginMode2D(world);
         _level.draw_floor();
-        _level.draw_objects(_gullwing);
+        _level.draw_objects();
+        for (const auto& appliance : _house_lights.appliances()) appliance.draw();
         _sleeper.draw();
         _bag.draw_items(_target);
         _resident.draw();
+        _wife.draw();
         const float fall = _phase == Phase::caught ? std::clamp(_elapsed / .50F, 0.F, 1.F) : (_caught ? 1.F : 0.F);
-        _player.draw(fall);
+        if (!_level.car().inside()) _player.draw(fall);
         EndMode2D();
-        if (use_lighting) _lighting->apply();
+        if (use_lighting) {
+            // Сохраняем размер маски, чтобы не умножать стоимость
+            // расчёта теней каждого источника на четыре в браузере.
+            BeginMode2D(interface_camera);
+            _lighting->apply();
+            EndMode2D();
+        }
+        BeginMode2D(world);
+        if (use_lighting) {
+            _level.car().draw_glow();
+            for (const auto& appliance : _house_lights.appliances()) appliance.draw_glow();
+        }
+        if (_door_hovered && _phase == Phase::heist) _level.car().draw_door_hint();
+        EndMode2D();
+        BeginMode2D(interface_camera);
         _sleeper.draw_sleep_hint(_camera);
-        if (_phase == Phase::heist) _resident.draw_alert(_camera);
+        if (_phase == Phase::heist) {
+            _resident.draw_alert(_camera);
+            _wife.draw_alert(_camera);
+        }
         if (_phase == Phase::result) {
             draw_results(mouse);
         } else {
             draw_hud();
         }
+        EndMode2D();
     }
     _viewport->end();
 
@@ -248,6 +333,7 @@ void Game::draw(Vector2 mouse) {
 }
 
 void Game::draw_hud() const {
+    if (_phase == Phase::extracting) return;
     const char* status = TextFormat("%s   /   %d kg   /   LOOT $%d", _visible ? "VISIBLE" : "HIDDEN",
                                     _bag.weight(), _bag.value());
     DrawText(status, 25, 22, 16, ink);
@@ -260,16 +346,14 @@ void Game::draw_hud() const {
     }
     if (_phase == Phase::caught) {
         caption("CAUGHT", 529, 20, alert);
-    } else if (_phase == Phase::extracting) {
-        caption("EXTRACTING", 529, 20, accent);
-    } else if (_at_car) {
-        caption(_bag.weight() ? "E   Extract with the loot" : "E   Operate the doors", 529, 20, accent);
     } else if (_target) {
         const auto& item = _bag.get(*_target);
-        caption(TextFormat("E   Take %s    %d kg / $%d", item._name, item._kilograms, item._dollars), 529, 20, accent);
+        caption(TextFormat("LMB   Take %s    %d kg / $%d", item._name, item._kilograms, item._dollars), 529, 20, accent);
+    } else if (_level.car().near_door() && !_player.rolling()) {
+        caption(_door_hovered ? "LMB   Drive away" : "Click the open door to leave", 529, 20, accent);
     }
     if (_settings._show_controls) {
-        DrawText("WASD  Move    SPACE  Roll    E  Interact    I  Inventory    ESC  Pause", 24, 568, 16, muted);
+        DrawText("WASD  Move    MOUSE  Look    LMB  Take    SPACE  Roll    E  Inventory    ESC  Pause", 24, 568, 16, muted);
     }
 }
 

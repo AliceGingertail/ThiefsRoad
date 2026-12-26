@@ -7,7 +7,9 @@ Window::Window(Rectangle frame, Vector2 outward)
 
 Rectangle Window::frame() const { return {_position.x, _position.y, _size.x, _size.y}; }
 
-engine::Block Window::collider() const { return {frame(), engine::sight | engine::interaction}; }
+engine::Block Window::collider() const {
+    return {frame(), engine::sight | engine::interaction | engine::glass};
+}
 
 Rectangle Window::pane(int number) const {
     constexpr float border = 2;

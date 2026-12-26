@@ -10,9 +10,6 @@
 namespace thiefs_road::scene {
 namespace {
 
-constexpr Rectangle lounge{322, 388, 656, 230};
-constexpr Rectangle bedroom{322, 630, 317, 196};
-constexpr Rectangle kitchen{651, 630, 327, 196};
 constexpr Rectangle path{612, 253, 62, 138};
 constexpr Rectangle walls[]{
     {310, 376, 302, 12}, {674, 376, 316, 12}, {310, 388, 12, 438},
@@ -44,39 +41,6 @@ void rug(Rectangle area, Color wool, Color thread) {
     }
 }
 
-void draw_car(float lift) {
-    constexpr Vector2 rear_top{553, 219}, rear_bottom{553, 245};
-    constexpr Vector2 nose_top{682, 220}, nose_bottom{682, 244};
-    DrawRectangleRounded({559, 216, 124, 41}, .3F, 8, {35, 40, 57, 255});
-    for (int x : {569, 655}) {
-        for (int y : {209, 250}) {
-            DrawRectangle(x, y, 19, 6, {37, 46, 61, 255});
-        }
-    }
-    const Vector2 body[]{rear_bottom, {566, 252}, {664, 252}, nose_bottom, nose_top, {664, 212}, {566, 212}, rear_top};
-    DrawTriangleFan(body, 8, {165, 173, 184, 255});
-    for (int i = 0; i < 8; ++i) {
-        DrawLineEx(body[i], body[(i + 1) % 8], 2, {88, 100, 118, 255});
-    }
-    DrawRectangle(561, 218, 31, 28, {77, 87, 104, 255});
-    for (int x = 563; x < 589; x += 5) {
-        DrawRectangle(x, 219, 2, 26, {121, 129, 141, 255});
-    }
-    DrawRectangle(617, 219, 33, 26, {53, 71, 88, 255});
-    DrawRectangle(643, 218, 12, 28, {99, 128, 149, 255});
-    DrawRectangle(657, 220, 19, 24, {192, 198, 201, 255});
-    for (int side : {-1, 1}) {
-        const float reach = 9 + lift * 17;
-        const float y = 232 + side * (9 + reach * .5F);
-        DrawRectangleRec({598 + lift * 2, y - reach * .5F, 37, reach}, {194, 200, 206, 255});
-        DrawLineEx({602, y}, {632, y}, 3, {89, 111, 131, 255});
-        DrawLineEx({680, 232.F + side * 6}, {680, 232.F + side * 11}, 3, {248, 237, 191, 255});
-        DrawLineEx({555, 232.F + side * 6}, {555, 232.F + side * 11}, 3, {236, 124, 119, 255});
-    }
-    DrawRectangle(606, 223, 23, 18, {171, 181, 190, 255});
-    DrawRectangleLines(606, 223, 23, 18, {201, 208, 210, 255});
-}
-
 }  // namespace
 
 Level::Level() : _windows{{
@@ -102,7 +66,8 @@ Level::Level() : _windows{{
         _blocks.push_back({edge, fence_layers});
     }
     for (const auto& furniture : furnishings()) _blocks.push_back(furniture.collider());
-    _blocks.push_back({{556, 214, 124, 36}, engine::sight | engine::shadow, 0, 60});
+    _car_index = _blocks.size();
+    _blocks.push_back(_car.collider());
     _static_count = _blocks.size();
     update_colliders();
 }
@@ -133,32 +98,31 @@ void Level::add_wall(Rectangle wall) {
 }
 
 void Level::reset() {
-    for (auto& door : _doors) door._angle = 0;
+    _car.reset();
+    _blocks[_car_index] = _car.collider();
+    for (auto& door : _doors) door.reset();
     update_colliders();
 }
 
-void Level::update_doors(std::span<const Vector2> occupants, float seconds) {
-    for (auto& door : _doors) {
-        const Vector2 center{door._hinge.x + door._width * .5F, door._hinge.y};
-        const bool open = std::ranges::any_of(occupants, [&](Vector2 occupant) {
-            return Vector2DistanceSqr(occupant, center) < 70 * 70;
-        });
-        const float difference = (open ? door._open_angle : 0.F) - door._angle;
-        door._angle += std::clamp(difference, -5.8F * seconds, 5.8F * seconds);
-    }
+void Level::update_car(float seconds, Vector2 player) {
+    _car.update(seconds, player);
+    // Тень движется за машиной и исчезает вместе с ней за краем кадра.
+    _blocks[_car_index] = _car.collider();
+}
+
+OpenedDoors Level::update_doors(std::span<const Vector2> occupants, float seconds) {
+    // Игрок и жилец могут открыть разные двери в одном кадре.
+    auto& [entrance, bedroom_door] = _doors;
+    OpenedDoors opened;
+    if (entrance.update(seconds, occupants)) opened._entrance = entrance.doorway_center();
+    if (bedroom_door.update(seconds, occupants)) opened._bedroom = bedroom_door.doorway_center();
     update_colliders();
+    return opened;
 }
 
 void Level::update_colliders() {
     _blocks.resize(_static_count);
-    for (const auto& door : _doors) {
-        const Vector2 origin = Vector2Add(door._hinge, Vector2Rotate({0, -5}, door._angle));
-        _blocks.push_back({
-            ._area = {origin.x, origin.y, door._width, 10},
-            ._angle = door._angle,
-            ._solid = door._angle == 0,
-        });
-    }
+    for (const auto& door : _doors) _blocks.push_back(door.collider());
 }
 
 void Level::draw_floor() const {
@@ -174,7 +138,6 @@ void Level::draw_floor() const {
         DrawLine(x, 260, x, 287, {76, 90, 107, 255});
     }
     for (int y = 142; y < 246; y += 17) DrawRectangle(756, y, 35, 7, {146, 153, 167, 255});
-    DrawRectangleLinesEx({532, 213, 178, 39}, 2, {116, 123, 138, 255});
     DrawRectangle(151, 312, 998, 621, {65, 87, 93, 255});
     DrawRectangleLines(156, 318, 986, 609, {53, 76, 80, 255});
     DrawRectangle(286, 352, 728, 512, {83, 100, 105, 255});
@@ -213,7 +176,7 @@ void Level::draw_floor() const {
     rug({495, 743, 56, 70}, {85, 94, 120, 255}, {125, 133, 157, 255});
 }
 
-void Level::draw_objects(float gullwing) const {
+void Level::draw_objects() const {
     for (const auto& furnishing : furnishings()) furnishing.draw();
     for (const Rectangle wall : _walls) {
         DrawRectangleRec({wall.x + 3, wall.y + 5, wall.width, wall.height}, {38, 39, 53, 255});
@@ -229,12 +192,8 @@ void Level::draw_objects(float gullwing) const {
                              {130, 136, 148, 255});
         }
     }
-    for (const auto& door : _doors) {
-        DrawRectanglePro({door._hinge.x, door._hinge.y, door._width, 10}, {0, 5}, door._angle * RAD2DEG, {138, 101, 96, 255});
-        const Vector2 knob = Vector2Add(door._hinge, Vector2Rotate({door._width - 7, 0}, door._angle));
-        DrawCircleV(knob, 3, {217, 195, 155, 255});
-    }
-    draw_car(gullwing);
+    for (const auto& door : _doors) door.draw();
+    _car.draw();
 }
 
 }  // namespace thiefs_road::scene

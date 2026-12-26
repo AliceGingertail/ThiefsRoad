@@ -205,6 +205,7 @@ Lighting::Lighting(int width, int height, Color ambient)
     : _mask(LoadRenderTexture(width, height)), _point_shadows(LoadRenderTexture(width, height)),
       _point_shader(LoadShaderFromMemory(nullptr, point_shader_source)),
       _shadow_sampler(GetShaderLocation(_point_shader, "shadowMap")), _ambient(ambient) {
+    if (ready()) SetTextureFilter(_mask.texture, TEXTURE_FILTER_BILINEAR);
     const Vector2 pixel_size{1.F / width, 1.F / height};
     SetShaderValue(_point_shader, GetShaderLocation(_point_shader, "pixelSize"), &pixel_size, SHADER_UNIFORM_VEC2);
     _occluders.reserve(48);

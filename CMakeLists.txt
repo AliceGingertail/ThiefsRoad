@@ -27,6 +27,9 @@ add_executable(thiefs-road
     src/inventory.cpp
     src/menu.cpp
     src/scene.cpp
+    src/ai/resident_ai.cpp
+    src/entities/car.cpp
+    src/entities/electrical_appliance.cpp
     src/entities/player.cpp
     src/entities/residents.cpp
     src/entities/window.cpp
@@ -40,10 +43,34 @@ set_target_properties(thiefs-road PROPERTIES
 target_link_libraries(thiefs-road PRIVATE engine)
 
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
-    add_executable(resident-vision-test tests/resident_vision.cpp src/entities/residents.cpp)
+    add_executable(controls-test tests/controls.cpp src/entities/player.cpp src/inventory.cpp)
+    target_include_directories(controls-test PRIVATE src)
+    target_link_libraries(controls-test PRIVATE engine)
+    add_test(NAME game.controls COMMAND controls-test)
+
+    add_executable(car-test tests/car.cpp src/entities/car.cpp src/entities/player.cpp)
+    target_include_directories(car-test PRIVATE src)
+    target_link_libraries(car-test PRIVATE engine)
+    add_test(NAME game.car COMMAND car-test)
+
+    add_executable(resident-vision-test tests/resident_vision.cpp src/entities/residents.cpp src/ai/resident_ai.cpp)
     target_include_directories(resident-vision-test PRIVATE src)
     target_link_libraries(resident-vision-test PRIVATE engine)
     add_test(NAME game.resident-vision COMMAND resident-vision-test)
+
+    add_executable(resident-search-test
+        tests/resident_search.cpp
+        src/inventory.cpp
+        src/entities/car.cpp
+        src/ai/resident_ai.cpp
+        src/entities/residents.cpp
+        src/entities/window.cpp
+        src/furnitures/furniture.cpp
+        src/scene.cpp
+    )
+    target_include_directories(resident-search-test PRIVATE src)
+    target_link_libraries(resident-search-test PRIVATE engine)
+    add_test(NAME game.resident-search COMMAND resident-search-test)
 endif()
 
 if(EMSCRIPTEN)

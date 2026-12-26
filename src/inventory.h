@@ -26,7 +26,9 @@ public:
     [[nodiscard]] int weight() const;
     [[nodiscard]] int value() const;
     [[nodiscard]] bool powered(Item item) const;
-    [[nodiscard]] std::optional<Item> nearby(Vector2 point, std::span<const scene::Block> blocks) const;
+    [[nodiscard]] std::span<const Loot> items() const { return _loot; }
+    [[nodiscard]] std::optional<Item> pickup_at(Vector2 cursor, Vector2 player,
+                                                std::span<const scene::Block> blocks) const;
     [[nodiscard]] const Loot& get(Item item) const { return _loot[static_cast<std::size_t>(item)]; }
     void take(Item item);
     void select(int direction);

@@ -12,6 +12,22 @@ constexpr int panel_y = 146;
 constexpr Color text{232, 240, 240, 255};
 constexpr Color muted{151, 174, 193, 255};
 constexpr Color accent{103, 226, 195, 255};
+constexpr float pickup_range = 51;
+constexpr float lamp_radius = 10;
+
+Rectangle item_bounds(const Loot& item) {
+    const auto [x, y] = item._position;
+    if (item._kind == Item::computer) return {x - 8, y - 12, 16, 24};
+    return {x - 11, y - 7, 22, 14};
+}
+
+bool hit_item(const Loot& item, Vector2 cursor) {
+    if (item._kind == Item::lamp) return CheckCollisionPointCircle(cursor, item._position, lamp_radius);
+    if (CheckCollisionPointRec(cursor, item_bounds(item))) return true;
+    // Ручка кейса и радиоприёмника выступает над корпусом.
+    return (item._kind == Item::tools || item._kind == Item::radio) &&
+           CheckCollisionPointRec(cursor, {item._position.x - 3, item._position.y - 10, 6, 3});
+}
 
 void draw_item(const Loot& item, bool marked) {
     const float x = item._position.x;
@@ -19,13 +35,12 @@ void draw_item(const Loot& item, bool marked) {
     const Color edge = marked ? accent : Color{118, 148, 151, 255};
     if (item._kind == Item::lamp) {
         DrawCircleV({x + 2, y + 3}, 11, {62, 42, 46, 255});
-        DrawCircleV({x, y}, 10, {188, 132, 96, 255});
+        DrawCircleV({x, y}, lamp_radius, {188, 132, 96, 255});
         DrawCircleV({x, y}, 7, item._on_display ? Color{255, 228, 172, 255} : Color{139, 116, 105, 255});
         if (marked) DrawCircleLinesV({x, y}, 13, accent);
         return;
     }
-    const Rectangle bounds = item._kind == Item::computer ? Rectangle{x - 8, y - 12, 16, 24}
-                                                         : Rectangle{x - 11, y - 7, 22, 14};
+    const Rectangle bounds = item_bounds(item);
     DrawRectangleRec({bounds.x + 2, bounds.y + 3, bounds.width, bounds.height}, {37, 41, 58, 255});
     DrawRectangleRec(bounds, {83, 102, 122, 255});
     DrawRectangleLinesEx(bounds, 1.5F, edge);
@@ -74,17 +89,16 @@ int Inventory::value() const {
 
 bool Inventory::powered(Item item) const { return get(item)._on_display; }
 
-std::optional<Item> Inventory::nearby(Vector2 point, std::span<const scene::Block> blocks) const {
-    float distance = 51;
-    std::optional<Item> target;
-    for (const auto& item : _loot) {
-        const float gap = Vector2Distance(point, item._position);
-        if (!item._carried && gap < distance && engine::clear(point, item._position, blocks, engine::interaction)) {
-            distance = gap;
-            target = item._kind;
-        }
+std::optional<Item> Inventory::pickup_at(Vector2 cursor, Vector2 player, std::span<const scene::Block> blocks) const {
+    // Проверяем предметы от верхнего к нижнему в порядке отрисовки.
+    // Щелчок по недоступной вещи не должен подбирать соседнюю.
+    for (auto it = _loot.rbegin(); it != _loot.rend(); ++it) {
+        if (it->_carried || !hit_item(*it, cursor)) continue;
+        if (Vector2DistanceSqr(player, it->_position) > pickup_range * pickup_range ||
+            !engine::clear(player, it->_position, blocks, engine::interaction)) return std::nullopt;
+        return it->_kind;
     }
-    return target;
+    return std::nullopt;
 }
 
 void Inventory::take(Item item) {
@@ -146,7 +160,7 @@ void Inventory::draw_panel(bool blocked) const {
         DrawText(TextFormat("%d kg  $%d", item._kilograms, item._dollars), panel_x + 213, y + 2, 16, muted);
         y += 26;
     }
-    const char* help = blocked ? "No room to drop the item here." : "ARROWS  Select    G  Drop    I / ESC  Close";
+    const char* help = blocked ? "No room to drop the item here." : "ARROWS Select   G Drop   E/ESC Close";
     DrawText(help, panel_x + 19, panel_y + 276, 14, blocked ? Color{255, 161, 133, 255} : muted);
 }
 

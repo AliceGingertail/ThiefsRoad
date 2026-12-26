@@ -7,9 +7,9 @@ namespace thiefs_road::scene {
 namespace {
 
 const Furniture furniture[]{
-    {Furnishing::sofa, {346, 413, 123, 58}, {83, 83, 109, 255}, 38},
+    {Furnishing::sofa, sofa, {83, 83, 109, 255}, 38},
     {Furnishing::table, {374, 508, 84, 55}, {134, 94, 88, 255}, 24},
-    {Furnishing::desk, {854, 394, 107, 46}, {115, 98, 103, 255}, 36},
+    {Furnishing::desk, computer_desk, {115, 98, 103, 255}, 36},
     {Furnishing::chair, computer_chair, {65, 74, 88, 255}, 25},
     {Furnishing::cabinet, {896, 554, 63, 37}, {102, 81, 90, 255}, 37},
     {Furnishing::bed, bedroom_bed, {98, 80, 98, 255}, 28},
@@ -18,7 +18,7 @@ const Furniture furniture[]{
     {Furnishing::fridge, {921, 649, 41, 63}, {135, 153, 158, 255}, 84},
     {Furnishing::counter, {817, 651, 104, 35}, {88, 117, 119, 255}, 45},
     {Furnishing::stove, {870, 777, 52, 33}, {116, 117, 132, 255}, 44},
-    {Furnishing::table, {722, 739, 104, 52}, {112, 88, 92, 255}, 39},
+    {Furnishing::table, dining_table, {112, 88, 92, 255}, 39},
     {Furnishing::chair, {759, 800, 27, 21}, {65, 86, 95, 255}, 25},
 };
 
@@ -61,9 +61,6 @@ void Furniture::draw() const {
             box(5, 45, w - 10, 9, {132, 107, 136, 255});
             break;
         case Furnishing::desk:
-            box(8, 7, 55, 15, {32, 43, 54, 255});
-            box(11, 17, 49, 5, {121, 207, 186, 255});
-            box(30, 22, 8, 4, {66, 78, 88, 255});
             box(14, 29, 45, 9, {52, 60, 72, 255});
             for (int x = 16; x < 57; x += 5) {
                 box(static_cast<float>(x), 31, 3, 2, {113, 128, 136, 255});

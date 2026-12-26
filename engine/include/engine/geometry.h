@@ -12,6 +12,7 @@ enum Layer : unsigned {
     sight = 1U << 0,
     interaction = 1U << 1,
     shadow = 1U << 2,
+    glass = 1U << 3,
 };
 
 struct Block {
